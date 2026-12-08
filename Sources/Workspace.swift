@@ -133,7 +133,7 @@ final class Browser: NSObject, NSSearchFieldDelegate, NSTextFieldDelegate {
         refreshRows()
     }
 
-    func browseRows(in location: Location, query rawQuery: String = "") -> [UUID] {
+    func browseRows(in location: Location, query rawQuery: String = "", includingDescendants: Bool = false) -> [UUID] {
         let query = rawQuery.trimmingCharacters(in: .whitespacesAndNewlines)
         func matches(_ id: UUID) -> Bool {
             let item = entries[id]
@@ -146,7 +146,8 @@ final class Browser: NSObject, NSSearchFieldDelegate, NSTextFieldDelegate {
             case .root: return query.isEmpty ? (item?.group == nil && group?.parent == nil) : true
             case .folder(let key):
                 let parent = item?.group ?? group?.parent
-                return query.isEmpty ? parent == key : data.lineage(parent).contains { $0.id == key }
+                if query.isEmpty && !includingDescendants { return parent == key }
+                return data.lineage(parent).contains { $0.id == key }
             }
         }
         let result = data.orderedIDs.filter(matches)

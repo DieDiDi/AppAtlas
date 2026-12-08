@@ -101,8 +101,8 @@ final class GridGallery: NSView, NSPopoverDelegate {
         if let categoryID = popoverCategoryID {
             if reset || removed.contains(categoryID) || browser.nodes[categoryID] == nil {
                 closeCategoryPopover()
-            } else if let controller = categoryPopover?.contentViewController as? CategoryPopover {
-                controller.refresh()
+            } else if let controller = categoryPopover?.contentViewController as? CategoryPopover, !controller.refresh() {
+                closeCategoryPopover()
             }
         }
         for id in removed { tiles.removeValue(forKey: id)?.removeFromSuperview() }
@@ -300,15 +300,12 @@ final class GridGallery: NSView, NSPopoverDelegate {
         let controller = CategoryPopover(
             browser: browser,
             categoryID: id,
-            openCategory: { [weak self, weak browser] category in
-                self?.closeCategoryPopover()
-                browser?.go(.folder(category))
-            },
             close: { [weak self] in self?.closeCategoryPopover() }
         )
+        _ = controller.view
+        guard controller.refresh() else { return }
         popover.behavior = .transient
         popover.delegate = self
-        _ = controller.view
         popover.contentViewController = controller
         popover.contentSize = controller.preferredContentSize
         categoryPopover = popover
@@ -437,6 +434,10 @@ final class GridGallery: NSView, NSPopoverDelegate {
         }
         if event.keyCode == 53, press != nil {
             press = nil; clearDrop(); marquee.removeFromSuperview(); return true
+        }
+        if event.keyCode == 53, categoryPopover?.isShown == true {
+            closeCategoryPopover()
+            return true
         }
         let columns = gallery ? 1 : max(1, Int((canvas.bounds.width - 18) / 154))
         let step: Int
