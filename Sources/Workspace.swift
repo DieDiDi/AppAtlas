@@ -236,6 +236,7 @@ final class Browser: NSObject, NSSearchFieldDelegate, NSTextFieldDelegate {
     func updateModeVisibility() {
         list.isHidden = viewMode != .list
         gridGallery.isHidden = viewMode != .icons && viewMode != .gallery
+        if viewMode != .icons { gridGallery.closeCategoryPopover() }
         columnBrowser.isHidden = viewMode != .columns
         for (mode, item) in viewItems { item.state = mode == viewMode ? .on : .off }
     }

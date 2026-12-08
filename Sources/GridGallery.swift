@@ -2,7 +2,7 @@ import AppKit
 
 /// The image grid and gallery share one tile canvas and the same library selection.
 @MainActor
-final class GridGallery: NSView {
+final class GridGallery: NSView, NSPopoverDelegate {
     private weak var browser: Browser?
     private let scroller = NSScrollView()
     private let canvas = TileCanvas()
@@ -20,6 +20,8 @@ final class GridGallery: NSView {
     private var anchor: UUID?
     private var gallery = false
     private var previewID: UUID?
+    private var categoryPopover: NSPopover?
+    private var popoverCategoryID: UUID?
     private var tiles: [UUID: AtlasTile] = [:]
     private var press: Press?
     private var mark: DropMark?
@@ -96,6 +98,13 @@ final class GridGallery: NSView {
         let previous = Set(shown)
         shown = browser.rows
         let removed = previous.subtracting(shown)
+        if let categoryID = popoverCategoryID {
+            if reset || removed.contains(categoryID) || browser.nodes[categoryID] == nil {
+                closeCategoryPopover()
+            } else if let controller = categoryPopover?.contentViewController as? CategoryPopover {
+                controller.refresh()
+            }
+        }
         for id in removed { tiles.removeValue(forKey: id)?.removeFromSuperview() }
         for id in shown where tiles[id] == nil {
             let tile = AtlasTile()
@@ -277,7 +286,62 @@ final class GridGallery: NSView {
         shown.first { tiles[$0]?.frame.contains(point) == true }
     }
 
+    private func toggleCategoryPopover(for id: UUID) {
+        guard !gallery, let browser, browser.nodes[id] != nil, let tile = tiles[id], tile.window != nil else { return }
+        if popoverCategoryID == id, categoryPopover?.isShown == true {
+            closeCategoryPopover()
+            return
+        }
+        closeCategoryPopover()
+        layoutSubtreeIfNeeded()
+        tile.layoutSubtreeIfNeeded()
+
+        let popover = NSPopover()
+        let controller = CategoryPopover(
+            browser: browser,
+            categoryID: id,
+            openCategory: { [weak self, weak browser] category in
+                self?.closeCategoryPopover()
+                browser?.go(.folder(category))
+            },
+            close: { [weak self] in self?.closeCategoryPopover() }
+        )
+        popover.behavior = .transient
+        popover.delegate = self
+        _ = controller.view
+        popover.contentViewController = controller
+        popover.contentSize = controller.preferredContentSize
+        categoryPopover = popover
+        popoverCategoryID = id
+        let anchor = NSRect(x: tile.bounds.midX - 12, y: tile.label.frame.maxY, width: 24, height: 4)
+        popover.show(relativeTo: anchor, of: tile, preferredEdge: .maxY)
+    }
+
+    func closeCategoryPopover() {
+        let popover = categoryPopover
+        categoryPopover = nil
+        popoverCategoryID = nil
+        popover?.close()
+    }
+
+    func popoverDidClose(_ notification: Notification) {
+        guard let closed = notification.object as? NSPopover, closed === categoryPopover else { return }
+        categoryPopover = nil
+        popoverCategoryID = nil
+    }
+
+    fileprivate func accessiblePress(_ id: UUID) {
+        if !gallery, browser?.nodes[id] != nil {
+            focus()
+            setSelection([id], focus: id, scroll: true)
+            toggleCategoryPopover(for: id)
+        } else {
+            activate(id)
+        }
+    }
+
     fileprivate func activate(_ id: UUID) {
+        closeCategoryPopover()
         focus()
         setSelection([id], focus: id)
         browser?.open(id)
@@ -312,6 +376,7 @@ final class GridGallery: NSView {
         guard let browser, var press else { return }
         let p = canvas.convert(event.locationInWindow, from: nil)
         guard press.moved || hypot(p.x - press.point.x, p.y - press.point.y) >= 4 else { return }
+        if !press.moved { closeCategoryPopover() }
         press.moved = true
         self.press = press
         if let id = press.id {
@@ -346,6 +411,10 @@ final class GridGallery: NSView {
         } else if press.flags.intersection([.shift, .command]).isEmpty {
             setSelection([id], focus: id)
             anchor = id
+            let point = canvas.convert(event.locationInWindow, from: nil)
+            if id == self.id(at: point), press.flags.intersection([.control, .option]).isEmpty {
+                toggleCategoryPopover(for: id)
+            }
         }
     }
 
@@ -361,6 +430,11 @@ final class GridGallery: NSView {
     fileprivate func handleKey(_ event: NSEvent) -> Bool {
         guard let browser, event.modifierFlags.intersection([.command, .control, .option]).isEmpty else { return false }
         if event.keyCode == 36 { browser.renameSelected(); return true }
+        if event.keyCode == 49, !gallery, browser.nonListSelection.count == 1,
+           let id = browser.nonListSelection.first, browser.nodes[id] != nil {
+            toggleCategoryPopover(for: id)
+            return true
+        }
         if event.keyCode == 53, press != nil {
             press = nil; clearDrop(); marquee.removeFromSuperview(); return true
         }
@@ -544,7 +618,7 @@ private final class AtlasTile: NSView {
         }
         action?.isHidden = gallery
         setAccessibilityLabel(name)
-        setAccessibilityHelp(isCategory ? "双击进入分类" : "双击打开应用")
+        setAccessibilityHelp(isCategory ? (gallery ? "双击进入分类" : "点按预览分类") : "双击打开应用")
         setAccessibilitySelected(isSelected)
         needsLayout = true
         needsDisplay = true
@@ -580,5 +654,5 @@ private final class AtlasTile: NSView {
     override func mouseDragged(with event: NSEvent) { owner?.mouseTrack(event) }
     override func mouseUp(with event: NSEvent) { owner?.mouseFinish(event) }
     override func menu(for event: NSEvent) -> NSMenu? { owner?.contextualMenu(event) }
-    override func accessibilityPerformPress() -> Bool { owner?.activate(id); return true }
+    override func accessibilityPerformPress() -> Bool { owner?.accessiblePress(id); return true }
 }
